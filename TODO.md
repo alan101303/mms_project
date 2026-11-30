@@ -25,7 +25,13 @@ but **nothing has been tried on a phone yet**. Check the **[device]** notes firs
 - [x] **Hands-free listening.** Tapping the mic turns on a Listening → Processing → Speaking → Listening loop (`VoiceState`). It runs until the mic is tapped again or the cooking page closes. The mic is closed while the app speaks.
   - Uses the TTS completion, cancel and error handlers instead of `awaitSpeakCompletion(true)`. On Android, a stopped utterance never completes an awaited `speak()`, which would freeze the loop.
   - **[device]** Android's recognizer plays its own start beep on every restart (about every 5–20 s in silence).
-  - **[device]** Every utterance is treated as a command, so nearby conversation triggers „nicht verstanden" replies.
+  - [x] ~~Every utterance is treated as a command, so nearby conversation triggers „nicht verstanden" replies.~~ Fixed 2026-11-30 with the **„Hey Koch" wake word**, covered by [test/wake_word_test.dart](test/wake_word_test.dart):
+    - A command only counts after „Hey Koch" („Hey Koch, weiter"). „Hey Koch" on its own makes the next utterance a command, for up to 8 s.
+    - Other speech is ignored: no sound, no reply, no log entry. Only the on-screen hint changes to „Sag zuerst „Hey Koch" …".
+    - No wake word is needed for „Ja"/„Nein" after a follow-up question, or to stop a ringing alarm.
+    - It's a text filter on the existing recognizer, not a separate wake-word engine, so the mic loop, the restart beeps and the battery use stay the same.
+    - Accepted spellings: hey/hei/hai/hay/he/hallo/ok/okay + Koch/coach/kotsch, only at the start of the utterance.
+    - **[device]** Check which spelling Google's recognizer actually produces for „Hey Koch", and how reliably.
   - **[device]** Check battery use and whether the beeps are acceptable during a full recipe.
 - [x] **Real timer alarm.** Bundled `assets/sounds/alarm.wav` loops on the alarm audio stream. It stops via „Alarm aus" on the timer card, any voice command, or automatically after 2 minutes. The timer card is now also shown on the home screen.
 - [x] **Reliable confirmation sounds.** Bundled sounds (`audioplayers`):

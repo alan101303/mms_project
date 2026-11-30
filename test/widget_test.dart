@@ -68,7 +68,9 @@ void main() {
 
     expect(find.text('SCHRITT 1'), findsOneWidget);
     expect(
-      find.text('Sag „Weiter“ oder tippe auf Start, wenn du bereit bist.'),
+      find.text(
+        'Sag „Hey Koch, weiter“ oder tippe auf Start, wenn du bereit bist.',
+      ),
       findsOneWidget,
     );
     expect(find.text('Mikrofon aus'), findsOneWidget);

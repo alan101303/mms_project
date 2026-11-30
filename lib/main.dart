@@ -243,7 +243,27 @@ class KitchenController extends ChangeNotifier {
        _permission = permission ?? MicPermission(),
        _storage = storage ?? EvaluationStorage();
 
-  static const homeHint = 'Tippe auf das Mikrofon und nenne ein Rezept.';
+  static const homeHint =
+      'Tippe auf das Mikrofon und sag „Hey Koch“ und ein Rezept.';
+  static const wakeHint = 'Sag zuerst „Hey Koch“, dann deinen Befehl.';
+
+  /// How long „Hey Koch“ on its own keeps the app waiting for a command.
+  static const wakeTimeout = Duration(seconds: 8);
+
+  /// „Hey Koch“ at the start of an utterance, including the spellings the
+  /// recognizer produces for it („hey coach“, „hallo Koch“, „okay Koch“).
+  static final _wakePattern = RegExp(
+    r'^\s*(hey|hei|hai|hay|he|hallo|ok|okay)[\s,.!]+(koch|coach|kotsch)\b[\s,.!:]*',
+    caseSensitive: false,
+    unicode: true,
+  );
+
+  /// The command after „Hey Koch“: empty for the wake word alone, null if the
+  /// utterance doesn't start with it.
+  static String? stripWakeWord(String text) {
+    final match = _wakePattern.firstMatch(text);
+    return match == null ? null : text.substring(match.end).trim();
+  }
   static const _minConfidence = 0.35;
   static const _yesWords = {'ja', 'jawohl', 'genau', 'richtig', 'okay', 'ok'};
   static const _noWords = {'nein', 'nee', 'ne', 'nö', 'falsch'};
@@ -308,7 +328,8 @@ class KitchenController extends ChangeNotifier {
     'beenden',
   ];
   static const _helpText =
-      'Du kannst sagen: „Weiter“, „Zurück“, „Wiederholen“, „Zutaten“, '
+      'Du kannst sagen: „Hey Koch“ und dann „Weiter“, „Zurück“, '
+      '„Wiederholen“, „Zutaten“, '
       '„Timer fünf Minuten“, „Timer pausieren“, „Timer stoppen“, „Pause“ '
       'oder „Rückgängig“.';
   static const _maxTimer = Duration(hours: 4);
@@ -324,6 +345,7 @@ class KitchenController extends ChangeNotifier {
   Timer? _restartTimer;
   Timer? _alarmTimeout;
   Timer? _highlightTimer;
+  Timer? _wakeTimer;
   _Utterance? _utterance;
   // True while the timer is paused only because „Pause“ paused the guide.
   bool _timerPausedWithGuide = false;
@@ -344,6 +366,8 @@ class KitchenController extends ChangeNotifier {
   int timerSeconds = 0;
   bool timerPaused = false;
   bool handsFree = false;
+  // True after „Hey Koch“ on its own: the next utterance is the command.
+  bool awake = false;
   bool alarmRinging = false;
   VoiceState voiceState = VoiceState.idle;
   bool isPaused = false;
@@ -363,7 +387,8 @@ class KitchenController extends ChangeNotifier {
   bool get isListening => voiceState == VoiceState.listening;
 
   String get voiceStatus => switch (voiceState) {
-    VoiceState.listening => 'Ich höre zu …',
+    VoiceState.listening =>
+      _needsWakeWord ? 'Warte auf „Hey Koch“ …' : 'Ich höre zu …',
     VoiceState.processing => 'Verarbeite …',
     VoiceState.speaking => 'Ich spreche …',
     VoiceState.idle => handsFree ? 'Gleich wieder bereit …' : 'Mikrofon aus',
@@ -533,7 +558,7 @@ class KitchenController extends ChangeNotifier {
     if (!_speechInitialized) return;
     _resultHandler = onFinalResult;
     handsFree = true;
-    feedback = 'Sprachsteuerung ist an.';
+    feedback = 'Sprachsteuerung ist an. $wakeHint';
     notifyListeners();
     await _tts.stop();
     await _startListening();
@@ -544,6 +569,7 @@ class KitchenController extends ChangeNotifier {
     handsFree = false;
     _restartTimer?.cancel();
     _clearPending();
+    _fallAsleep();
     voiceState = VoiceState.idle;
     notifyListeners();
     if (_speechInitialized) await _speech.cancel();
@@ -602,10 +628,14 @@ class KitchenController extends ChangeNotifier {
         ..text = recognizedText
         ..lastChangeAt = now;
     }
-    if (!_heardFeedback) {
+    // Without the wake word, other talk in the kitchen gets no sound.
+    final addressed = !_needsWakeWord || stripWakeWord(recognizedText) != null;
+    if (addressed && !_heardFeedback) {
       _heardFeedback = true;
       unawaited(_sounds.play(UiSound.heard));
     }
+    // Speaking the command keeps the „Hey Koch“ window open.
+    if (awake) _restartWakeTimer();
     if (result.finalResult) {
       utterance.confidence = result.confidence;
       _restartTimer?.cancel();
@@ -618,7 +648,7 @@ class KitchenController extends ChangeNotifier {
   Future<void> _processResult(String text, double confidence) async {
     _handlingCommand = true;
     try {
-      await (_resultHandler ?? handleCommand)(text, confidence);
+      await handleUtterance(text, confidence);
     } finally {
       _handlingCommand = false;
       final utterance = _utterance;
@@ -628,6 +658,52 @@ class KitchenController extends ChangeNotifier {
       notifyListeners();
       _scheduleRestart();
     }
+  }
+
+  /// Whether an utterance only counts if it starts with „Hey Koch“. Answers
+  /// to „Meintest du …?“ and stopping a ringing alarm work without it.
+  bool get _needsWakeWord =>
+      !awake && _pendingCommand == null && !alarmRinging;
+
+  /// Runs a finished utterance as a command if it was addressed to the app.
+  /// Other talk is ignored, without a sound, reply or log entry.
+  @visibleForTesting
+  Future<void> handleUtterance(String text, double confidence) async {
+    final command = stripWakeWord(text);
+    if (command == null && _needsWakeWord) {
+      feedback = wakeHint;
+      notifyListeners();
+      return;
+    }
+    if (command != null && command.isEmpty) {
+      _wakeUp();
+      return;
+    }
+    _fallAsleep();
+    await (_resultHandler ?? handleCommand)(command ?? text, confidence);
+  }
+
+  void _wakeUp() {
+    awake = true;
+    feedback = 'Ja? Ich höre zu.';
+    _restartWakeTimer();
+    notifyListeners();
+  }
+
+  void _restartWakeTimer() {
+    _wakeTimer?.cancel();
+    _wakeTimer = Timer(wakeTimeout, () {
+      if (!awake) return;
+      _fallAsleep();
+      feedback = wakeHint;
+      notifyListeners();
+    });
+  }
+
+  void _fallAsleep() {
+    awake = false;
+    _wakeTimer?.cancel();
+    _wakeTimer = null;
   }
 
   void _onSpeechStatus(String status) {
@@ -740,7 +816,7 @@ class KitchenController extends ChangeNotifier {
         ? ' Du warst bei Schritt ${stepIndex + 1}.'
         : '';
     await _speak(
-      '${current.name}.$resumeHint Sag „Weiter“, wenn du bereit bist.',
+      '${current.name}.$resumeHint Sag „Hey Koch, weiter“, wenn du bereit bist.',
     );
   }
 
@@ -826,9 +902,9 @@ class KitchenController extends ChangeNotifier {
     // From here on, voice input is handled as cooking commands.
     _resultHandler = null;
     feedback = stepIndex > 0
-        ? 'Du warst bei Schritt ${stepIndex + 1}. Sag „Weiter“ oder tippe '
+        ? 'Du warst bei Schritt ${stepIndex + 1}. Sag „Hey Koch, weiter“ oder tippe '
               'auf Start, um dort weiterzumachen.'
-        : 'Sag „Weiter“ oder tippe auf Start, wenn du bereit bist.';
+        : 'Sag „Hey Koch, weiter“ oder tippe auf Start, wenn du bereit bist.';
     notifyListeners();
   }
 
@@ -1531,6 +1607,7 @@ class KitchenController extends ChangeNotifier {
     _restartTimer?.cancel();
     _alarmTimeout?.cancel();
     _highlightTimer?.cancel();
+    _wakeTimer?.cancel();
     unawaited(_speech.cancel());
     unawaited(_tts.stop());
     _sounds.dispose();
@@ -1957,8 +2034,11 @@ class SpeechHelpPage extends StatelessWidget {
         ),
         const SizedBox(height: 7),
         const Text(
-          'Tippe auf das Mikrofon und nenne einen Befehl. Auf der Startseite '
-          'kannst du ein Rezept per Namen oder Nummer auswählen.',
+          'Tippe auf das Mikrofon. Sag dann „Hey Koch“ und deinen Befehl, '
+          'z. B. „Hey Koch, weiter“. Auf der Startseite kannst du ein Rezept '
+          'per Namen oder Nummer auswählen. Ohne „Hey Koch“ reagiert die App '
+          'nicht, nur „Ja“/„Nein“ auf eine Rückfrage und „Stopp“ beim Alarm '
+          'gehen auch so.',
           style: TextStyle(
             color: Color(0xFF71766F),
             fontSize: 14,
