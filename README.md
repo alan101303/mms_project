@@ -1,4 +1,4 @@
-# Küchenstimme
+# Rührfrei
 
 Ein deutschsprachiger Kochassistent für Android. Rezepte werden lokal aus
 `assets/recipes.json` geladen. Auf der Startseite kann ein Rezept aus der Liste

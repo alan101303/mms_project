@@ -33,7 +33,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Küchenstimme'), findsOneWidget);
+    expect(find.text('Rührfrei'), findsOneWidget);
     expect(find.text('Was kochen wir?'), findsOneWidget);
     expect(find.text('Cremige Tomatenpasta'), findsOneWidget);
     expect(find.text('Buntes Ofengemüse'), findsOneWidget);

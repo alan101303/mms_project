@@ -39,7 +39,7 @@ class KitchenApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-    title: 'Küchenstimme',
+    title: 'Rührfrei',
     debugShowCheckedModeBanner: false,
     theme: ThemeData(
       useMaterial3: true,
@@ -1652,7 +1652,7 @@ class KitchenHomePage extends StatelessWidget {
                         ),
                         const SizedBox(width: 12),
                         const Text(
-                          'Küchenstimme',
+                          'Rührfrei',
                           style: TextStyle(
                             color: _ink,
                             fontSize: 21,
@@ -2787,7 +2787,7 @@ class PermissionPage extends StatelessWidget {
               ),
               const SizedBox(height: 12),
               const Text(
-                'Küchenstimme hört auf Befehle wie „Weiter“ oder „Timer fünf '
+                'Rührfrei hört auf Befehle wie „Weiter“ oder „Timer fünf '
                 'Minuten“, damit du das Display mit nassen Händen nicht '
                 'berühren musst. Dafür braucht die App Zugriff auf das '
                 'Mikrofon.',
