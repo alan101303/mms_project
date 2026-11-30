@@ -384,14 +384,18 @@ class KitchenController extends ChangeNotifier {
   bool get needsPermissionScreen =>
       !voiceSkipped && micStatus != null && !micStatus!.isGranted;
   bool get canUndo => _undoAction != null;
-  bool get isListening => voiceState == VoiceState.listening;
+  /// Whether the mic is shown as listening. In hands-free mode, idle only
+  /// lasts for the short restart between two recognizer sessions, so it's
+  /// shown as listening too, instead of flickering grey every few seconds.
+  bool get isListening =>
+      voiceState == VoiceState.listening ||
+      (handsFree && voiceState == VoiceState.idle);
 
   String get voiceStatus => switch (voiceState) {
-    VoiceState.listening =>
-      _needsWakeWord ? 'Warte auf „Hey Koch“ …' : 'Ich höre zu …',
     VoiceState.processing => 'Verarbeite …',
     VoiceState.speaking => 'Ich spreche …',
-    VoiceState.idle => handsFree ? 'Gleich wieder bereit …' : 'Mikrofon aus',
+    _ when !isListening => 'Mikrofon aus',
+    _ => _needsWakeWord ? 'Warte auf „Hey Koch“ …' : 'Ich höre zu …',
   };
 
   Future<void> checkMicPermission() async {
@@ -1863,8 +1867,8 @@ class _MicButton extends StatelessWidget {
     tooltip: kitchen.handsFree ? 'Sprachsteuerung beenden' : idleTooltip,
     onPressed: onPressed,
     icon: Icon(switch (kitchen.voiceState) {
-      VoiceState.listening => Icons.mic,
       VoiceState.speaking => Icons.volume_up_rounded,
+      _ when kitchen.isListening => Icons.mic,
       _ => kitchen.handsFree ? Icons.mic_none_rounded : Icons.mic_off_rounded,
     }),
     iconSize: size * 0.45,
